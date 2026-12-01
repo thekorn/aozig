@@ -7,6 +7,7 @@ pub const Config = struct {
     binary_name: []const u8 = "main",
     runtime_dependency: ?*std.Build.Dependency = null,
     runtime_module: ?*std.Build.Module = null,
+    test_runner: ?std.Build.Step.Compile.TestRunner = null,
 };
 
 /// Metadata for a single day's source file and inputs
@@ -240,13 +241,16 @@ const day_template =
     \\const T = undefined;
     \\
     \\pub fn parse(input: []const u8) !T {
+    \\    _ = input;
     \\}
     \\
     \\pub fn solve1(input: T) !usize {
+    \\    _ = input;
     \\    return 0;
     \\}
     \\
     \\pub fn solve2(input: T) !usize {
+    \\    _ = input;
     \\    return 0;
     \\}
     \\
@@ -374,6 +378,7 @@ fn testDay(ctx: *Context, source: DaySource, step: *std.Build.Step, runtime_modu
 
     const unit_tests = ctx.b.addTest(.{
         .root_module = test_module,
+        .test_runner = ctx.config.test_runner,
     });
     const run_unit_tests = ctx.b.addRunArtifact(unit_tests);
     run_unit_tests.step.dependOn(ctx.b.getInstallStep());

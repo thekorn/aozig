@@ -92,6 +92,7 @@ pub fn build(b: *std.Build) !void {
 - `binary_name`: name of the produced executable (`main` if unspecified).
 - `runtime_dependency`: provide when you depend on `aozig` via `zig fetch`.
 - `runtime_module`: override the module used at runtime (defaults to the same `aozig` source the build script imports).
+- `test_runner`: custom test runner for `zig build test`, e.g. `.{ .path = b.path("test_runner.zig"), .mode = .simple }` (defaults to Zig's built-in runner).
 
 ### Input Fetching 
 
