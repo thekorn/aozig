@@ -4,12 +4,12 @@ pub const std_options: std.Options = .{
     .http_disable_tls = false,
 };
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
+    const io = init.io;
+    const cwd = std.Io.Dir.cwd();
 
-    var args = try std.process.argsWithAllocator(allocator);
+    var args = try init.minimal.args.iterateAllocator(allocator);
     defer args.deinit();
 
     _ = args.next(); // exe name
@@ -25,7 +25,7 @@ pub fn main() !void {
     defer allocator.free(uri_text);
     const uri = try std.Uri.parse(uri_text);
 
-    const token_buf = std.fs.cwd().readFileAlloc(allocator, token_path, 256) catch |err| {
+    const token_buf = cwd.readFileAlloc(io, token_path, allocator, .limited(256)) catch |err| {
         std.log.err("Failed to read token file '{s}': {}", .{ token_path, err });
         std.log.err("Create a .token file containing your Advent of Code session cookie in the project root.", .{});
         std.log.err("Or pass a custom token path as the fourth argument to aozig_fetch_inputs.", .{});
@@ -34,7 +34,7 @@ pub fn main() !void {
     defer allocator.free(token_buf);
     const token = std.mem.trim(u8, token_buf, " \t\r\n");
 
-    var client = std.http.Client{ .allocator = allocator };
+    var client = std.http.Client{ .allocator = allocator, .io = io };
     defer client.deinit();
 
     const cookie_header = std.http.Header{
@@ -43,9 +43,9 @@ pub fn main() !void {
     };
     defer allocator.free(cookie_header.value);
 
-    const file = try std.fs.cwd().createFile(output_path, .{});
-    defer file.close();
-    var writer = file.writer(&.{});
+    const file = try cwd.createFile(io, output_path, .{});
+    defer file.close(io);
+    var writer = file.writer(io, &.{});
 
     const resp = try client.fetch(.{
         .method = .GET,

@@ -55,17 +55,21 @@ pub const Context = struct {
     /// Scan filesystem for dayN.zig files and collect metadata
     fn discoverDays(ctx: *Context) !void {
         const base_dir = ctx.b.fmt("{s}/{}/", .{ ctx.config.src_root, ctx.year });
-        var dir = std.fs.cwd().openDir(base_dir, .{ .iterate = true }) catch |err| switch (err) {
+        const io = ctx.b.graph.io;
+        // The configure phase is cached; re-run it when year dirs, day files, or inputs appear or vanish.
+        ctx.b.dependOnDirectoryContents(ctx.b.graph.cwdRelativePath(ctx.config.src_root));
+        var dir = std.Io.Dir.cwd().openDir(io, base_dir, .{ .iterate = true }) catch |err| switch (err) {
             error.FileNotFound => {
                 ctx.fail_msg = ctx.b.fmt("No Advent of Code solutions found for year {d}. Pass -Dyear=<available year>.", .{ctx.year});
                 return;
             },
             else => return err,
         };
-        defer dir.close();
+        defer dir.close(io);
+        ctx.b.dependOnDirectoryContents(ctx.b.graph.cwdRelativePath(base_dir));
 
         var it = dir.iterate();
-        while (try it.next()) |entry| {
+        while (try it.next(io)) |entry| {
             if (entry.kind != .file) continue;
             if (!std.mem.endsWith(u8, entry.name, ".zig")) continue;
             if (!std.mem.startsWith(u8, entry.name, "day")) continue;
@@ -74,7 +78,7 @@ pub const Context = struct {
             const parsed_day = std.fmt.parseInt(usize, number_slice, 10) catch continue;
             const zig_path = ctx.b.fmt("{s}{s}", .{ base_dir, entry.name });
             const input_path = ctx.b.fmt("{s}day{}.txt", .{ base_dir, parsed_day });
-            const input_abs = try ctx.b.build_root.join(ctx.b.allocator, &.{input_path});
+            const input_abs = try ctx.b.root.joinString(ctx.b.allocator, input_path);
             const module_name = ctx.b.fmt("day{}", .{parsed_day});
 
             try ctx.day_sources.append(ctx.b.allocator, .{
@@ -129,7 +133,7 @@ pub const Context = struct {
         run_artifact_step: *std.Build.Step,
     ) void {
         for (ctx.day_sources.items) |source| {
-            std.fs.Dir.access(std.fs.cwd(), source.input_path, .{}) catch {
+            std.Io.Dir.cwd().access(ctx.b.graph.io, source.input_path, .{}) catch {
                 const fetch_cmd = ctx.b.addRunArtifact(fetch_exe);
                 fetch_cmd.addArgs(&.{
                     ctx.b.fmt("{}", .{ctx.year}),
@@ -153,8 +157,7 @@ pub const Context = struct {
 
         var generated_contents: std.array_list.Aligned(u8, null) = .empty;
         defer generated_contents.deinit(ctx.b.allocator);
-        var gen_writer = generated_contents.writer(ctx.b.allocator);
-        try gen_writer.writeAll(
+        try generated_contents.appendSlice(ctx.b.allocator,
             \\pub const Day = struct {
             \\    day: usize,
             \\    input_path: []const u8,
@@ -164,12 +167,13 @@ pub const Context = struct {
             \\
         );
         for (ctx.day_sources.items) |source| {
-            try gen_writer.print(
+            try generated_contents.print(
+                ctx.b.allocator,
                 "    .{{ .day = {d}, .input_path = \"{s}\", .module = @import(\"{s}\") }},\n",
                 .{ source.day, source.input_abs, source.module_name },
             );
         }
-        try gen_writer.writeAll(
+        try generated_contents.appendSlice(ctx.b.allocator,
             \\};
             \\
         );
@@ -194,13 +198,10 @@ pub const Context = struct {
         return days_module;
     }
 
-    /// Add appropriate command-line arguments to run step
-    pub fn addRunArgs(ctx: *Context, run_cmd: *std.Build.Step.Run) void {
-        if (ctx.b.args) |args| {
-            run_cmd.addArgs(args);
-        } else if (ctx.day) |requested| {
-            run_cmd.addArg(ctx.b.fmt("{}", .{requested}));
-        }
+    /// Forward `zig build run -- <args>` to the executable. With `-Dday`, only
+    /// that day is compiled in, so running without args runs just that day.
+    pub fn addRunArgs(_: *Context, run_cmd: *std.Build.Step.Run) void {
+        run_cmd.addPassthruArgs();
     }
 
     /// Register test steps for all discovered days
@@ -215,11 +216,12 @@ pub const Context = struct {
         if (ctx.main_source) |lp| return lp;
         const wf = ctx.b.addWriteFiles();
         const lp = wf.add("aozig_main.zig",
+            \\const std = @import("std");
             \\const aozig = @import("aozig");
             \\const days = @import("days_generated").days;
             \\
-            \\pub fn main() !void {
-            \\    return aozig.run(days);
+            \\pub fn main(init: std.process.Init) !void {
+            \\    return aozig.run(days, init);
             \\}
             \\
         );
@@ -332,19 +334,17 @@ fn generateDayTemplate(b: *std.Build, src_root: []const u8, year: usize, day: us
     const year_dir = b.fmt("{s}/{}/", .{ src_root, year });
     const day_file = b.fmt("{s}day{}.zig", .{ year_dir, day });
 
+    const io = b.graph.io;
+    const cwd = std.Io.Dir.cwd();
+
     // Create year directory if it doesn't exist
-    std.fs.cwd().makePath(year_dir) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
-        else => return err,
-    };
+    try cwd.createDirPath(io, year_dir);
 
     // Check if file already exists
-    std.fs.cwd().access(day_file, .{}) catch |err| switch (err) {
+    cwd.access(io, day_file, .{}) catch |err| switch (err) {
         error.FileNotFound => {
             // File doesn't exist, create it
-            const file = try std.fs.cwd().createFile(day_file, .{});
-            defer file.close();
-            try file.writeAll(day_template);
+            try cwd.writeFile(io, .{ .sub_path = day_file, .data = day_template });
             std.log.info("Created {s}", .{day_file});
             std.log.info("", .{});
             std.log.info("Next steps:", .{});
@@ -362,7 +362,7 @@ fn generateDayTemplate(b: *std.Build, src_root: []const u8, year: usize, day: us
 }
 
 fn testDay(ctx: *Context, source: DaySource, step: *std.Build.Step, runtime_module: *std.Build.Module) !void {
-    std.fs.Dir.access(std.fs.cwd(), source.zig_path, .{}) catch {
+    std.Io.Dir.cwd().access(ctx.b.graph.io, source.zig_path, .{}) catch {
         return;
     };
     const test_module = ctx.b.createModule(.{

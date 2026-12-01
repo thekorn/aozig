@@ -1,6 +1,6 @@
 # aozig
 
-`aozig` is an Advent of Code wrapper for Zig projects. 
+`aozig` is an Advent of Code wrapper for Zig projects. It requires Zig 0.17.
 
 This repository also includes 2023 & 2025 examples (`src/2023`, `src/2025`) so you can see a complete setup in action.
 
@@ -26,7 +26,7 @@ Each puzzle module lives at `src/<year>/dayN.zig` next to its input `dayN.txt`. 
 ### Build flags
 
 - `-Dyear=2025` – choose which `src/<year>` directory to use (defaults to whatever you set in `Config.default_year`).
-- `-Dday=5` – restricts discovery to a single day. The build helper filters both `run` and `test` to that day and forwards `5` to the executable when you don’t provide custom args.
+- `-Dday=5` – restricts discovery to a single day. The build helper filters both `run` and `test` to that day, so `zig build run -Dday=5` runs only day 5.
 
 ## Expected repository layout
 
