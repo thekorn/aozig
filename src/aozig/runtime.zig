@@ -81,16 +81,37 @@ fn runDay(io: std.Io, alloc: A, comptime module: type, comptime day: usize, data
         const s2 = module.solve2(input2);
         const p2 = nanoTimestamp(io) - startp2;
         if (print) std.debug.print(" p2:{d:.5}ms\n", .{@as(f64, @floatFromInt(p2)) / 1000000.0});
-        if (print) std.debug.print("day{any}: p1: {any} p2: {any}\n", .{ day, s1, s2 });
+        if (print) printResults(day, s1, s2);
         return parse + p1 + parse2 + p2;
     } else {
         const startp2 = nanoTimestamp(io);
         const s2 = module.solve2(input);
         const p2 = nanoTimestamp(io) - startp2;
         if (print) std.debug.print(" p2:{d:.5}ms\n", .{@as(f64, @floatFromInt(p2)) / 1000000.0});
-        if (print) std.debug.print("day{any}: p1: {any} p2: {any}\n", .{ day, s1, s2 });
+        if (print) printResults(day, s1, s2);
         return parse + p1 + p2;
     }
+}
+
+fn printResults(day: usize, s1: anytype, s2: anytype) void {
+    const fmt = comptime "day{d}: p1: {" ++ resultSpec(@TypeOf(s1)) ++ "} p2: {" ++ resultSpec(@TypeOf(s2)) ++ "}\n";
+    std.debug.print(fmt, .{ day, s1, s2 });
+}
+
+/// Format specifier for a solve result: text for byte strings, `any` otherwise.
+/// Error unions and optionals pass the specifier on to their payload.
+fn resultSpec(comptime T: type) []const u8 {
+    return switch (@typeInfo(T)) {
+        .error_union => |info| "!" ++ comptime resultSpec(info.payload),
+        .optional => |info| "?" ++ comptime resultSpec(info.child),
+        .array => |info| if (info.child == u8) "s" else "any",
+        .pointer => |info| switch (info.size) {
+            .slice => if (info.child == u8) "s" else "any",
+            .one => if (@typeInfo(info.child) == .array) resultSpec(info.child) else "any",
+            else => "any",
+        },
+        else => "any",
+    };
 }
 
 /// Statistical benchmark results for a single day
